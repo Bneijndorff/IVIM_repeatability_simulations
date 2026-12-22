@@ -1,13 +1,37 @@
+"""
+Simulation framework for IVIM MRI: effect of SNR and the number of repetitions per b-value
+on the estimation of D, f and D*.
+
+Simulates diffusion signals with Rician noise for a range of tissue parameters,
+fits them with the OSIPI TF2.4 reference algorithm (segmented WLLS fit), and saves
+the true and fitted parameters to one CSV file per number of averages.
+
+Author:   Ben Neijndorff, Netherlands Cancer Institute
+Contact:  b.neijndorff@nki.nl, ORCID: https://orcid.org/0009-0004-8213-5183
+Date:     December 2026
+License:  Apache-2.0, see LICENSE
+
+Published in:
+    Manuscript submitted
+Please cite this paper if you use this code.
+
+Requires the OSIPI TF2.4 IVIM-MRI Code Collection. See README.md for
+installation and usage.
+"""
+
 import numpy as np
 import pandas as pd
 from datetime import datetime
-from src.standardized.TF_reference_IVIMfit import TF_reference_IVIMfit
-from src.wrappers.OsipiBase import OsipiBase
+from src.standardized.TF_reference_IVIMfit import TF_reference_IVIMfit ## import from the downloaded OSIPI IVIM code repository
+from src.wrappers.OsipiBase import OsipiBase  ## import from the downloaded OSIPI IVIM code repository
 
 # -----------------------------
 # IVIM model
 # -----------------------------
 def ivim(bvalues, Dt, Fp, Dp, S0=1):
+    """
+    Function that returns the true biexponential IVIM signal for a parameter combination of D, f, and D*
+    """
     return S0 * (Fp * np.exp(-bvalues * Dp) + (1 - Fp) * np.exp(-bvalues * Dt))
 
 
@@ -15,6 +39,9 @@ def ivim(bvalues, Dt, Fp, Dp, S0=1):
 # Noise simulation (vectorized)
 # -----------------------------
 def add_rician_noise(clean_signal, SNRs, sims, rng):
+    """
+    Function that adds Rician (complex) noise to noiseless simulated IVIM data
+    """
     signal = np.tile(clean_signal, (sims, 1))
 
     std_dev = clean_signal / SNRs
@@ -32,8 +59,11 @@ def add_rician_noise(clean_signal, SNRs, sims, rng):
 # Fitting
 # -----------------------------
 def fit_TF_reference(simulated_signals, bvalues):
-    ivim_algo = TF_reference_IVIMfit(thresholds=150)
-    maps = OsipiBase.osipi_fit(ivim_algo, simulated_signals, bvalues)
+    """
+    Function that uses the TF reference fitting implementation from the OSIPI IVIM code repository, to estimate IVIM parameters from the noisy IVIM data.
+    """
+    ivim_algo = TF_reference_IVIMfit(bvalues=bvalues, thresholds=150)
+    maps = ivim_algo.osipi_fit(simulated_signals)
 
     return maps["D"], maps["f"], maps["Dp"]
 
@@ -45,11 +75,11 @@ D_array = np.array([0.0003, 0.0004, 0.0005, 0.0007, 0.0009, 0.0011, 0.0013, 0.00
 f_array = np.array([0.01, 0.05, 0.10, 0.15, 0.2, 0.3, 0.4, 0.55, 0.7])
 Dp_array = np.array([0.005, 0.015, 0.025, 0.035, 0.045, 0.065, 0.085, 0.1])
 
-bvalues = np.array([0, 1, 5, 10, 15, 25, 50, 75, 100, 150, 200, 250, 300, 350, 400, 500])
-repeats_start = np.array([12]*len(bvalues))
+bvalues = np.array([0, 1, 5, 10, 15, 25, 50, 75, 100, 150, 200, 250, 300, 350, 400, 500])  ## 16 total b-values
+repeats_start = np.array([12]*len(bvalues))  ## 12 repetitions per b-value
 
-sims = 1000
-SNR_b0 = 45
+sims = 1000 ## number of simulations per combination of D, f, and D*
+SNR_b0 = 15  ## SNR of a single b=0 s/mm^2 repetition
 
 # -----------------------------
 # Start
@@ -67,7 +97,7 @@ for repeat_reduction in range(0, 12):
 
     # Compute SNR per b-value
     SNRs = SNR_b0 * np.exp(-bvalues / 1000) * np.sqrt(nr_averages)  # enforce b0
-    SNRs[0] = SNRs[0]/np.sqrt(3)
+    SNRs[0] = SNRs[0]/np.sqrt(3)   ## SNR of b=0 s/mm^2 is a factor of sqrt(3) lower since the b=0 s/mm^2 is only measured in 1 direction instead of 3
     results = []
 
     print(f"Running repeat level: {nr_averages[1]}")
