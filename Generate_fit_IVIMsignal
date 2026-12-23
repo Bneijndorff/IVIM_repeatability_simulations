@@ -22,83 +22,116 @@ installation and usage.
 import numpy as np
 import pandas as pd
 from datetime import datetime
-from src.standardized.TF_reference_IVIMfit import TF_reference_IVIMfit ## import from the downloaded OSIPI IVIM code repository
-from src.wrappers.OsipiBase import OsipiBase  ## import from the downloaded OSIPI IVIM code repository
 
-# -----------------------------
-# IVIM model
-# -----------------------------
-def ivim(bvalues, Dt, Fp, Dp, S0=1):
+# Imports from the downloaded OSIPI IVIM code repository
+from src.standardized.TF_reference_IVIMfit import TF_reference_IVIMfit
+from src.wrappers.OsipiBase import OsipiBase
+
+
+def ivim(bvalues: np.ndarray, Dt: float, Fp: float, Dp: float, S0: float = 1) -> np.ndarray:
     """
-    Function that returns the true biexponential IVIM signal for a parameter combination of D, f, and D*
+    Calculate the noiseless biexponential IVIM signal.
+
+    :param bvalues: b-values in s/mm^2.
+    :param Dt: Tissue diffusion coefficient D in mm^2/s.
+    :param Fp: Perfusion fraction f, between 0 and 1.
+    :param Dp: Pseudo-diffusion coefficient D* in mm^2/s.
+    :param S0: Signal at b=0 s/mm^2.
+    :return: Signal at each b-value.
     """
     return S0 * (Fp * np.exp(-bvalues * Dp) + (1 - Fp) * np.exp(-bvalues * Dt))
 
-
-# -----------------------------
-# Noise simulation (vectorized)
-# -----------------------------
-def add_rician_noise(clean_signal, SNRs, sims, rng):
+def add_rician_noise(
+    clean_signal: np.ndarray,
+    SNRs: np.ndarray,
+    sims: int,
+    rng: np.random.RandomState,
+) -> np.ndarray:
     """
-    Function that adds Rician (complex) noise to noiseless simulated IVIM data
+    Add Rician noise to a noiseless signal.
+
+    Gaussian noise is added to the real and imaginary channels, after which the
+    magnitude is taken. The noise level is set per b-value as
+    ``clean_signal / SNRs``, so it scales with the clean signal.
+
+    :param clean_signal: Noiseless signal, one value per b-value.
+    :param SNRs: Signal-to-noise ratio at each b-value.
+    :param sims: Number of noise realisations to generate.
+    :param rng: Random number generator, passed in for reproducibility.
+    :return: Noisy magnitude signals with shape (sims, number of b-values).
     """
-    signal = np.tile(clean_signal, (sims, 1))
+    # One row per noise realisation
+    signal: np.ndarray = np.tile(clean_signal, (sims, 1))
 
-    std_dev = clean_signal / SNRs
+    std_dev: np.ndarray = clean_signal / SNRs
 
-    noise_real = rng.normal(0, std_dev, size=(sims, len(clean_signal)))
-    noise_imag = rng.normal(0, std_dev, size=(sims, len(clean_signal)))
+    # Independent noise in the real and imaginary channels
+    noise_real: np.ndarray = rng.normal(0, std_dev, size=(sims, len(clean_signal)))
+    noise_imag: np.ndarray = rng.normal(0, std_dev, size=(sims, len(clean_signal)))
 
-    noisy_signal = signal + noise_real
-    rician_signal = np.sqrt(noisy_signal**2 + noise_imag**2)
+    # The clean signal is purely real, so the imaginary channel holds only noise
+    noisy_signal: np.ndarray = signal + noise_real
+    rician_signal: np.ndarray = np.sqrt(noisy_signal**2 + noise_imag**2)
 
     return rician_signal
 
+def fit_TF_reference(
+    simulated_signals: np.ndarray,
+    bvalues: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """
+    Estimate D, f and D* with the OSIPI IVIM TF2.4 reference algorithm.
 
-# -----------------------------
-# Fitting
-# -----------------------------
-def fit_TF_reference(simulated_signals, bvalues):
+    Segmented fit: D and f are estimated from the b-values of 150 s/mm^2 and
+    higher, after which D* is fitted with D and f fixed. No bounds are passed,
+    so the estimates are limited to the default bounds of the OSIPI code.
+
+    :param simulated_signals: Noisy signals with shape (simulations, number of
+        b-values).
+    :param bvalues: b-values in s/mm^2.
+    :return: Estimated D (mm^2/s), f (fraction) and D* (mm^2/s), each with one
+        value per simulation.
     """
-    Function that uses the TF reference fitting implementation from the OSIPI IVIM code repository, to estimate IVIM parameters from the noisy IVIM data.
-    """
-    ivim_algo = TF_reference_IVIMfit(bvalues=bvalues, thresholds=150)
-    maps = ivim_algo.osipi_fit(simulated_signals)
+    ivim_algo: TF_reference_IVIMfit = TF_reference_IVIMfit(bvalues=bvalues, thresholds=150)
+    maps: dict[str, np.ndarray] = ivim_algo.osipi_fit(simulated_signals)
 
     return maps["D"], maps["f"], maps["Dp"]
 
+# Ground-truth tissue parameters: D and D* in mm^2/s, f as a fraction
+D_array: np.ndarray = np.array([0.0003, 0.0004, 0.0005, 0.0007, 0.0009, 0.0011, 0.0013, 0.0015, 0.0021, 0.0027, 0.003])
+f_array: np.ndarray = np.array([0.01, 0.05, 0.10, 0.15, 0.2, 0.3, 0.4, 0.55, 0.7])
+Dp_array: np.ndarray = np.array([0.005, 0.015, 0.025, 0.035, 0.045, 0.065, 0.085, 0.1])
 
-# -----------------------------
-# Parameters
-# -----------------------------
-D_array = np.array([0.0003, 0.0004, 0.0005, 0.0007, 0.0009, 0.0011, 0.0013, 0.0015, 0.0021, 0.0027, 0.003])
-f_array = np.array([0.01, 0.05, 0.10, 0.15, 0.2, 0.3, 0.4, 0.55, 0.7])
-Dp_array = np.array([0.005, 0.015, 0.025, 0.035, 0.045, 0.065, 0.085, 0.1])
+# Acquisition scheme: 16 b-values in s/mm^2, with 12 repetitions each
+bvalues: np.ndarray = np.array([0, 1, 5, 10, 15, 25, 50, 75, 100, 150, 200, 250, 300, 350, 400, 500])
+repeats_start: np.ndarray = np.array([12] * len(bvalues))
 
-bvalues = np.array([0, 1, 5, 10, 15, 25, 50, 75, 100, 150, 200, 250, 300, 350, 400, 500])  ## 16 total b-values
-repeats_start = np.array([12]*len(bvalues))  ## 12 repetitions per b-value
+sims: int = 1000  # Number of simulations per combination of D, f, and D*
+SNR_b0: int = 15  # SNR of a single b=0 s/mm^2 repetition
 
-sims = 1000 ## number of simulations per combination of D, f, and D*
-SNR_b0 = 15  ## SNR of a single b=0 s/mm^2 repetition
-
-# -----------------------------
-# Start
-# -----------------------------
-start_time = datetime.now()
+start_time: datetime = datetime.now()
 print(f"Script started at: {start_time}")
 
-rng = np.random.RandomState(42)
+# Fixed seed for reproducible noise
+rng: np.random.RandomState = np.random.RandomState(42)
 
-global_idx = 0
+# Unique simulation number, which keeps counting across all averages
+global_idx: int = 0
 
+# Go from 12 averages down to 1
 for repeat_reduction in range(0, 12):
 
-    nr_averages = repeats_start - repeat_reduction
+    nr_averages: np.ndarray = repeats_start - repeat_reduction
 
-    # Compute SNR per b-value
-    SNRs = SNR_b0 * np.exp(-bvalues / 1000) * np.sqrt(nr_averages)  # enforce b0
-    SNRs[0] = SNRs[0]/np.sqrt(3)   ## SNR of b=0 s/mm^2 is a factor of sqrt(3) lower since the b=0 s/mm^2 is only measured in 1 direction instead of 3
-    results = []
+    # SNR per b-value: decays with b as for a tissue with a diffusion
+    # coefficient of 0.001 mm^2/s, and grows with the square root of the averages
+    SNRs: np.ndarray = SNR_b0 * np.exp(-bvalues / 1000) * np.sqrt(nr_averages)
+
+    # b=0 s/mm^2 is measured in 1 direction instead of 3, so its SNR is a
+    # factor of sqrt(3) lower
+    SNRs[0] = SNRs[0] / np.sqrt(3)
+
+    results: list[list[float]] = []
 
     print(f"Running repeat level: {nr_averages[1]}")
 
@@ -106,24 +139,14 @@ for repeat_reduction in range(0, 12):
         for f in f_array:
             for Dp in Dp_array:
 
-                # -----------------------------
-                # 1. Clean signal (once)
-                # -----------------------------
-                clean_signal = ivim(bvalues, D, f, Dp, 1)
+                # Generate clean signal once per parameter combination
+                clean_signal: np.ndarray = ivim(bvalues, D, f, Dp, 1)
 
-                # -----------------------------
-                # 2. Add noise (vectorized)
-                # -----------------------------
-                rician_signal = add_rician_noise(clean_signal, SNRs, sims, rng)
+                # Add Rician noise vectorized
+                rician_signal: np.ndarray = add_rician_noise(clean_signal, SNRs, sims, rng)
 
-                # -----------------------------
-                # 3. Fit
-                # -----------------------------
                 D_calc, f_calc, Dp_calc = fit_TF_reference(rician_signal, bvalues)
 
-                # -----------------------------
-                # 4. Store results
-                # -----------------------------
                 for i in range(sims):
                     results.append([
                         global_idx,
@@ -134,10 +157,7 @@ for repeat_reduction in range(0, 12):
                     ])
                     global_idx += 1
 
-    # -----------------------------
-    # Save results
-    # -----------------------------
-    df = pd.DataFrame(results, columns=[
+    df: pd.DataFrame = pd.DataFrame(results, columns=[
         'Simulation',
         'D_true',
         'f_true',
@@ -147,15 +167,14 @@ for repeat_reduction in range(0, 12):
         'Dp_fit'
     ])
 
-    output_path = "" #To be specified manually
+    # Fill in manually. Include the number of averages (nr_averages[0]) in the
+    # file name, otherwise each iteration overwrites the previous file
+    output_path: str = ""
 
     df.to_csv(output_path, index=False)
 
     print(f"Saved: {output_path}")
 
-# -----------------------------
-# End
-# -----------------------------
-end_time = datetime.now()
+end_time: datetime = datetime.now()
 print(f"Script ended at: {end_time}")
 print(f"Duration: {end_time - start_time}")
