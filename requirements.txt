@@ -1,0 +1,13 @@
+# Direct dependencies of the two scripts
+numpy
+pandas
+openpyxl  # writes the Excel file with repeatability results
+
+# Needed by the parts of the OSIPI code collection that the script imports
+scipy
+statsmodels
+joblib
+tqdm
+
+# The OSIPI code itself (src.standardized, src.wrappers) is not installed from here.
+# See "Installation" in README.md.
