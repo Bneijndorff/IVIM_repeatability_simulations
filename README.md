@@ -121,7 +121,8 @@ The fitting algorithm comes from the [OSIPI TF2.4 IVIM-MRI Code Collection](http
 
 ## License and contact
 
-<!-- TODO: add a LICENSE file and name it here. -->
+Apache-2.0 --> LICENSE
+
 For contact: Ben Neijndorff, The Netherlands Cancer Institute, Amsterdam, The Netherlands.
 b.neijndorff@nki.nl
 https://orcid.org/0009-0004-8213-5183
